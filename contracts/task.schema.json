@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paperprobe-labtrace.local/contracts/task.schema.json",
+  "title": "PaperProbe-LabTrace verification task",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_id",
+    "paper",
+    "target",
+    "rule_id",
+    "data_sources",
+    "record_id",
+    "status",
+    "evidence_id",
+    "created_at",
+    "updated_at",
+    "contract_version"
+  ],
+  "properties": {
+    "task_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "paper": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "doi", "file_sha256"],
+      "properties": {
+        "paper_id": {"$ref": "common.schema.json#/$defs/identifier"},
+        "title": {"type": "string", "minLength": 1},
+        "doi": {"type": ["string", "null"]},
+        "file_sha256": {"$ref": "common.schema.json#/$defs/sha256"}
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label", "description"],
+      "properties": {
+        "type": {"type": "string", "enum": ["figure", "table", "metric", "other"]},
+        "label": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1}
+      }
+    },
+    "rule_id": {"type": ["string", "null"]},
+    "data_sources": {
+      "type": "array",
+      "items": {"$ref": "common.schema.json#/$defs/datasetReference"}
+    },
+    "record_id": {"type": ["string", "null"]},
+    "status": {"$ref": "common.schema.json#/$defs/taskStatus"},
+    "evidence_id": {"type": ["string", "null"]},
+    "created_at": {"$ref": "common.schema.json#/$defs/dateTime"},
+    "updated_at": {"$ref": "common.schema.json#/$defs/dateTime"},
+    "contract_version": {"const": "paperprobe-contract-0.1"}
+  }
+}
