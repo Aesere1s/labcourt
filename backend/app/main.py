@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.agent_routes import router as agent_router
 from app.api.crud_routes import router as crud_router
@@ -18,6 +19,17 @@ app = FastAPI(
 )
 app.state.repository = LocalRepository()
 app.state.store = app.state.repository
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5173", "http://localhost:5173",
+        "http://127.0.0.1:5175", "http://localhost:5175",
+        "http://127.0.0.1:8080", "http://localhost:8080",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
 app.include_router(crud_router)
 app.include_router(run_router)
 app.include_router(agent_router)
