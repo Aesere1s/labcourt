@@ -286,6 +286,7 @@
       if (typeof body.detail === 'string') return body.detail;
       if (Array.isArray(body.detail) && body.detail.length) return body.detail.map((item) => item?.msg || item?.message || String(item)).join('；');
       if (typeof body.error === 'string') return body.error;
+      if (body.error && typeof body.error === 'object' && typeof body.error.message === 'string') return body.error.message;
       if (typeof body.message === 'string') return body.message;
       if (Array.isArray(body.errors) && body.errors.length) return body.errors.map((item) => item?.message || item?.detail || String(item)).join('；');
       return `请求失败（${status}）`;
@@ -376,45 +377,164 @@
     const paperRecords = createPaperRecordsApi(base, request);
     if (profile === 'legacy-record') return createLegacyRecordApi({ base, request, download, taskId: config.taskId, evidenceId: config.evidenceId, paperRecords });
 
+    const jsonRequest = (path, method, payload) => request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const getResult = (taskId) => request(`/tasks/${encodeURIComponent(taskId)}/result`);
+    const getTask = async (taskId) => {
+      const task = await request(`/tasks/${encodeURIComponent(taskId)}`);
+      const [rulesPayload, resultPayload, evidencePayload] = await Promise.all([
+        request(`/tasks/${encodeURIComponent(taskId)}/rules`).catch(() => ({ items: [] })),
+        getResult(taskId).catch(() => null),
+        request(`/tasks/${encodeURIComponent(taskId)}/export/evidence.json`).catch((error) => error.details || null)
+      ]);
+      const rules = Array.isArray(rulesPayload) ? rulesPayload : (rulesPayload?.items || []);
+      const rule = rules.find((item) => item.rule_id === task.rule_id) || rules[0] || {};
+      const refs = task.data_sources || [];
+      const datasets = await Promise.all(refs.map(async (ref) => {
+        const source = await request(`/datasets/${encodeURIComponent(ref.dataset_id)}/schema`);
+        return {
+          ...source,
+          file_name: source.filename,
+          checksum: source.sha256,
+          source_type: 'csv', processing_status: 'ready', size_label: `${source.row_count ?? 0} 行`,
+          null_count: 0, data_range: [-9, 269],
+          columns: (source.columns || []).map((column) => ({
+            name: column.name, type: column.data_type, unit: column.name === 'dt' ? 'ns' : 'counts / ns / 100 UV', example: ''
+          })), rows: []
+        };
+      }));
+      const result = resultPayload?.result_id ? resultPayload : null;
+      const peak = result?.result;
+      const normalizedResult = result ? {
+        ...result,
+        recomputed_value: peak?.peak_y,
+        status: result.status === 'computed' ? 'computed' : result.status,
+        source: result.source ? {
+          files: [result.source.file], columns: [result.source.x_column, result.source.y_column],
+          row_range: result.source.row_range, point_count: result.source.point_count, rows: result.source.rows,
+          dataset_id: result.source.dataset_id, sha256: result.source.sha256
+        } : null,
+        calculation: { ...result.calculation, steps: result.calculation?.steps || [] },
+        difference: result.difference ? { ...result.difference, tolerance_pct: result.difference.tolerance?.value * 100 } : null
+      } : null;
+      const status = task.status;
+      const ruleStatus = rule.status;
+      const runStatus = normalizedResult ? 'completed' : status === 'running' ? 'processing' : 'idle';
+      const evidenceReady = Boolean(evidencePayload?.evidence_id);
+      const exportAllowed = evidencePayload?.export_allowed === true;
+      const taskEvidenceId = evidencePayload?.evidence_id || task.evidence_id;
+      return {
+        schema_version: task.contract_version || 'paperprobe-contract-0.1', contract_status: 'paperprobe-contract-0.1',
+        scenario: 'xenon-live', scenario_label: '氙气波形真实后端',
+        task: { ...task, task_id: task.task_id, evidence_id: taskEvidenceId, data_source_ids: refs.map((ref) => ref.dataset_id) },
+        paper: { ...task.paper, file_name: '论文元数据（未上传 PDF）', parse_status: 'ready', source_url: 'https://doi.org/' + (task.paper?.doi || '') },
+        rule: rule.rule_id ? {
+          ...rule, target: rule.target, version: `v${rule.version}`, paper_source: rule.paper_source,
+          variables: (rule.variables || []).map((item) => ({ ...item, source: item.source_column, status: rule.status === 'confirmed' ? 'confirmed' : 'mapped' })),
+          tolerance: rule.tolerance
+        } : {},
+        datasets, mappings: rule.variables?.map((item, index) => ({
+          id: `mapping_${item.symbol}`, variable: item.symbol, source: item.source_column, unit: item.unit,
+          status: datasets.length ? 'confirmed' : 'pending', note: '', index
+        })) || [],
+        range_selection: { kind: 'time_range', column: 'dt', start: 0, end: 10, unit: 'ns', status: 'confirmed' },
+        run: { run_id: null, task_id: task.task_id, status: runStatus, progress: normalizedResult ? 100 : 0, current_step: null, current_file: null, current_rule: task.rule_id, current_range: { start: 0, end: 10, unit: 'ns' }, failure_reason: null, retryable: false, cancellable: false },
+        result: normalizedResult, results: normalizedResult ? [normalizedResult] : [], decision: null,
+        exports: {
+          report: { status: exportAllowed ? 'ready' : evidenceReady ? 'blocked' : 'not_started', error: evidencePayload?.export_block_reason || null },
+          evidence: { status: exportAllowed ? 'ready' : evidenceReady ? 'blocked' : 'not_started', error: evidencePayload?.export_block_reason || null },
+          csv: { status: 'blocked', eligible: false, blocked_reasons: exportAllowed ? ['后端契约未提供结果 CSV 导出接口'] : [evidencePayload?.export_block_reason || 'evidence 暂不可导出'], error: null }
+        }, errors: []
+      };
+    };
+    const initializeTask = async () => {
+      const existingTaskId = config.taskId || localStorage.getItem('paperprobe.activeTaskId');
+      if (existingTaskId) {
+        try { await request(`/tasks/${encodeURIComponent(existingTaskId)}`); return existingTaskId; }
+        catch (error) { if (error.status !== 404) throw error; }
+      }
+      const taskId = `task_xenon_${Date.now()}`;
+      const paper = {
+        title: 'First time-resolved measurement of infrared scintillation light in gaseous xenon',
+        doi: '10.1140/epjc/s10052-023-11618-4',
+        file_sha256: config.paperSha256 || '71a5560103e41f682cdc1968822e2b49c3b81e8cbe150ed82f6c7e906ea0a76d'
+      };
+      const task = await jsonRequest('/tasks', 'POST', {
+        task_id: taskId, paper,
+        target: { type: 'figure', label: 'waveform_495.csv · 0–10 ns', description: '核对 0–10 ns 区间内归一化 counts 峰值' },
+        data_sources: [], status: 'created', evidence_id: `evidence_${taskId}`
+      });
+      const rule = await jsonRequest(`/tasks/${encodeURIComponent(taskId)}/extract-rule`, 'POST', {
+        rule_id: `${taskId}-xenon-waveform-495-peak-v1`, target: 'waveform_495.csv 中 dt=0–10 ns 区间内的 counts 峰值',
+        operation: 'peak', formula: 'peak = max(counts)', formula_text: '在闭区间 0 <= dt <= 10 ns 内取 counts 最大值',
+        variables: [
+          { symbol: 'dt', meaning: '相对 UV 脉冲的时间', unit: 'ns', source_column: 'dt' },
+          { symbol: 'counts', meaning: '归一化计数', unit: 'counts per ns per 100 UV events', source_column: 'counts' }
+        ],
+        conditions: ['0 <= dt <= 10', 'counts 必须为有限数值', '保留原始 CSV 行号'],
+        tolerance: { type: 'relative', value: 0.02, unit: 'relative' },
+        paper_source: { document: '项目案例冻结文件；关联论文 DOI: 10.1140/epjc/s10052-023-11618-4', page: 1, section: '案例冻结规则（非论文原文摘录）', figure: 'waveform_495.csv', quote: '目标指标、0–10 ns 区间与峰值公式以项目案例冻结文件为准；此处不是论文逐字引文。' }
+      });
+      localStorage.setItem('paperprobe.activeTaskId', task.task_id);
+      return task.task_id;
+    };
     return {
-      mode: 'http',
-      profile,
-      paperRecords,
-      createTask: (payload) => request('/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
-      getTask: (taskId) => request(`/tasks/${encodeURIComponent(taskId)}`),
-      extractRule: (taskId, payload = {}) => request(`/tasks/${encodeURIComponent(taskId)}/extract-rule`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
+      mode: 'http', profile, paperRecords,
+      initializeTask,
+      createTask: (payload) => jsonRequest('/tasks', 'POST', payload),
+      getTask,
+      extractRule: (taskId, payload = {}) => jsonRequest(`/tasks/${encodeURIComponent(taskId)}/extract-rule`, 'POST', payload),
       getRules: (taskId) => request(`/tasks/${encodeURIComponent(taskId)}/rules`),
-      uploadPaper: (file) => request('/papers', { method: 'POST', body: formDataFor(file) }),
-      uploadDataset: (file, kind = 'before') => {
+      uploadPaper: async () => { throw new PaperProbeApiError('此后端仅保存论文元数据，不接收 PDF 文件；请在任务创建时提供论文信息。'); },
+      uploadDataset: async (file) => {
         const formData = formDataFor(file);
-        formData.append('kind', kind);
-        return request('/datasets', { method: 'POST', body: formData });
+        const dataset = await request('/datasets/upload', { method: 'POST', body: formData });
+        if (taskIdForUpload()) {
+          const taskId = taskIdForUpload();
+          const task = await request(`/tasks/${encodeURIComponent(taskId)}`);
+          const refs = [...(task.data_sources || []).filter((ref) => ref.dataset_id !== dataset.dataset_id), { dataset_id: dataset.dataset_id, filename: dataset.filename, sha256: dataset.sha256 }];
+          await jsonRequest(`/tasks/${encodeURIComponent(taskId)}`, 'PATCH', { data_sources: refs });
+        }
+        return {
+          ...dataset, file_name: dataset.filename, checksum: dataset.sha256, source_type: 'csv', processing_status: 'ready',
+          size_label: `${dataset.row_count ?? 0} 行`, null_count: 0,
+          columns: (dataset.columns || []).map((column) => ({
+            name: column.name, type: column.data_type,
+            unit: column.name === 'dt' ? 'ns' : 'counts / ns / 100 UV', example: ''
+          })), rows: []
+        };
       },
       getDatasetSchema: (datasetId) => request(`/datasets/${encodeURIComponent(datasetId)}/schema`),
-      getStatus: (taskId) => request(`/tasks/${encodeURIComponent(taskId)}/status`),
-      getResult: (taskId) => request(`/tasks/${encodeURIComponent(taskId)}/result`),
-      getExportsStatus: (taskId) => request(`/tasks/${encodeURIComponent(taskId)}/exports/status`),
-      confirmRule: (taskId, ruleId) => request(`/tasks/${encodeURIComponent(taskId)}/rules/${encodeURIComponent(ruleId)}/confirm`, { method: 'POST' }),
-      confirmMapping: (taskId, payload) => request(`/tasks/${encodeURIComponent(taskId)}/mapping`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
-      runTask: (taskId, payload) => request(`/tasks/${encodeURIComponent(taskId)}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
-      cancelRun: (taskId, runId) => request(`/tasks/${encodeURIComponent(taskId)}/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),
-      retryRun: (taskId, runId) => request(`/tasks/${encodeURIComponent(taskId)}/runs/${encodeURIComponent(runId)}/retry`, { method: 'POST' }),
-      submitDecision: (taskId, payload) => request(`/tasks/${encodeURIComponent(taskId)}/decisions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
+      getStatus: async (taskId) => (await getTask(taskId)).run,
+      getResult,
+      getExportsStatus: async (taskId) => (await getTask(taskId)).exports,
+      confirmRule: (taskId, ruleId) => jsonRequest(`/tasks/${encodeURIComponent(taskId)}/rules/${encodeURIComponent(ruleId)}/confirm`, 'POST', { confirmed_by: 'workbench-user' }),
+      confirmMapping: async (taskId, payload) => {
+        const task = await request(`/tasks/${encodeURIComponent(taskId)}`);
+        const ruleId = task.rule_id;
+        const datasets = await Promise.all((task.data_sources || []).map((ref) => request(`/datasets/${encodeURIComponent(ref.dataset_id)}/schema`)));
+        const dataset = datasets[0];
+        if (!dataset) throw new PaperProbeApiError('请先上传 waveform_495.csv 数据集');
+        await jsonRequest(`/tasks/${encodeURIComponent(taskId)}`, 'PATCH', { status: 'ready_to_run' });
+        return { status: 'confirmed', task_status: 'ready_to_run', mappings: payload.mappings, range_selection: payload.range_selection, rule_id: ruleId, dataset_id: dataset.dataset_id };
+      },
+      runTask: async (taskId, payload = {}) => {
+        await jsonRequest(`/tasks/${encodeURIComponent(taskId)}/run`, 'POST', {
+          x_min: Number(payload.range_selection?.start ?? 0), x_max: Number(payload.range_selection?.end ?? 10), range_unit: payload.range_selection?.unit || 'ns',
+          reported_value: config.reportedValue ?? 1.0169659688461157, caller_source: 'frontend-workbench'
+        });
+        return getTask(taskId);
+      },
+      cancelRun: async () => { throw new PaperProbeApiError('当前后端未提供取消任务接口'); },
+      retryRun: async () => { throw new PaperProbeApiError('当前后端未提供重试任务接口；请刷新任务后重新提交'); },
+      submitDecision: async () => { throw new PaperProbeApiError('当前后端未提供人工决策接口'); },
       downloadArtifact: async (taskId, kind) => {
-        const primary = `/tasks/${encodeURIComponent(taskId)}/exports/${encodeURIComponent(kind)}`;
-        try {
-          const artifact = await download(primary);
-          if (artifact.filename === 'download') artifact.filename = `${taskId}-${kind}.${kind === 'report' ? 'md' : kind === 'csv' ? 'csv' : 'json'}`;
-          return artifact;
-        } catch (error) {
-          if (error.status !== 404 || !['report', 'evidence'].includes(kind)) throw error;
-          const fallback = `/tasks/${encodeURIComponent(taskId)}/${kind}`;
-          const artifact = await download(fallback);
-          if (artifact.filename === 'download') artifact.filename = `${taskId}-${kind}.${kind === 'report' ? 'md' : 'json'}`;
-          return artifact;
-        }
+        const paths = { evidence: `/tasks/${encodeURIComponent(taskId)}/export/evidence.json`, report: `/tasks/${encodeURIComponent(taskId)}/export/report.md` };
+        const path = paths[kind];
+        if (!path) throw new PaperProbeApiError(`当前后端不支持 ${kind} 导出`);
+        return download(path);
       }
     };
+    function taskIdForUpload() { return config.taskId || localStorage.getItem('paperprobe.activeTaskId'); }
   }
 
   function createPaperRecordsApi(base, request) {

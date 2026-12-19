@@ -194,7 +194,7 @@
         <section class="lcd-panel" data-signature="lcd-status-screen">
           <div class="lcd-label">TASK READOUT / MATERIALS</div>
           <div class="lcd-value ${paperStatus === 'failed' ? 'orange' : ''}">${paperStatus === 'failed' ? 'BLOCKED' : 'READY'}</div>
-          <div class="lcd-meta"><span>${data.datasets.length} DATA SOURCES</span><span>FIGURE 8</span></div>
+          <div class="lcd-meta"><span>${data.datasets.length} DATA SOURCES</span><span>${esc(data.rule.paper_source?.figure || 'WAVEFORM')}</span></div>
           <div class="lcd-meta" style="margin-top:24px"><span>DOI</span><span>${esc(paperDoi === '—' ? paperDoi : paperDoi.slice(-8))}</span></div>
         </section>
       </div>
@@ -230,7 +230,7 @@
         <div class="formula-box formula-interactive">${ruleFormulaHtml(rule)}</div>
         <p class="formula-note">${esc(rule.formula_text)}</p>
         <div class="rule-source-card"><div><div class="detail-label">PAPER SOURCE / ${esc(source.figure || '未提供图号')}</div><div class="detail-value">${esc(source.section || '章节未提供')} · 页码 ${source.page ?? '未提供'}</div></div><button class="button button-small button-quiet" type="button" data-action="open-source">跳转来源</button><p class="detail-quote">${esc(source.quote || '当前规则没有返回论文原文片段。')}</p></div>
-        <div class="callout" style="margin-top:13px">论文原文中的“factor 12”是参考结论。上方积分比是基于论文上下文与数据文件整理出的结构化执行定义，执行前需要用户确认。</div>
+        <div class="callout" style="margin-top:13px">${api.mode === 'http' ? '当前为氙气波形单数据集峰值规则；页面不把项目冻结的规则描述成论文逐字引文。执行前需由用户确认公式、变量、单位和区间。' : '论文原文中的“factor 12”是参考结论。上方积分比是基于论文上下文与数据文件整理出的结构化执行定义，执行前需要用户确认。'}</div>
         <div class="section-heading"><h3>适用条件</h3><span class="mono">${rule.conditions.length} CONDITIONS</span></div>
         <div class="conditions">${rule.conditions.map((condition) => `<span class="condition">${esc(condition)}</span>`).join('')}</div>
         <div class="section-heading"><h3>变量和数据列</h3><span class="mono">VARIABLE MAP</span></div>
@@ -616,6 +616,7 @@
     try {
       const response = role === 'paper' ? await api.uploadPaper(file) : await api.uploadDataset(file, 'before');
       mergeApiState(response, role === 'paper' ? 'paper' : 'dataset');
+      if (role !== 'paper' && taskId) data = normalizeStateShape(await api.getTask(taskId));
       window.dispatchEvent(new CustomEvent('paperprobe-upload-result', { detail: { ok: true, message: '后端已接收文件，处理状态以接口返回为准。', uploadId } }));
       toast('文件已提交到后端', 'success');
     } catch (error) {
@@ -901,5 +902,8 @@
     try { data = normalizeStateShape(await api.setScenario(event.target.value)); exportPreview = null; evidenceSearch = ''; activeStep = 'files'; toast(`已切换到：${data.scenario_label}`, 'info'); } finally { busy = false; renderAll(); }
   });
 
-  api.getTask(taskId).then((state) => { data = normalizeStateShape(state); loadError = null; renderAll(); }).catch((error) => { loadError = error; $('#systemMessage').textContent = error.message; $('#systemLed').classList.add('error'); renderAll(); });
+  const boot = api.mode === 'http' && typeof api.initializeTask === 'function'
+    ? api.initializeTask().then((createdTaskId) => { taskId = createdTaskId; return api.getTask(taskId); })
+    : api.getTask(taskId);
+  boot.then((state) => { data = normalizeStateShape(state); loadError = null; renderAll(); }).catch((error) => { loadError = error; $('#systemMessage').textContent = error.message; $('#systemLed').classList.add('error'); renderAll(); });
 })();
