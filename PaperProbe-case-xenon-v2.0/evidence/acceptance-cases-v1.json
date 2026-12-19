@@ -1,0 +1,68 @@
+{
+  "case_set_id": "xenon-waveform-495-acceptance-v1",
+  "rule_id": "xenon-waveform-495-peak-v1",
+  "cases": [
+    {
+      "case_id": "normal-01",
+      "name": "正常案例",
+      "source_file": "source/waveform_495.csv",
+      "x_column": "dt",
+      "y_column": "counts",
+      "x_min": 0,
+      "x_max": 10,
+      "reported_value": 1.0169659688461157,
+      "tolerance": {"type": "relative", "value": 0.02},
+      "expected": {
+        "status": "passed",
+        "peak_dt": 4,
+        "peak_y": 1.0169659688461157,
+        "row_range_csv_inclusive": [11, 21],
+        "point_count": 11
+      }
+    },
+    {
+      "case_id": "different-01",
+      "name": "差异案例",
+      "source_file": "source/waveform_495.csv",
+      "x_column": "dt",
+      "y_column": "counts",
+      "x_min": 0,
+      "x_max": 10,
+      "reported_value": 0.8,
+      "tolerance": {"type": "relative", "value": 0.02},
+      "expected": {
+        "status": "different",
+        "peak_dt": 4,
+        "peak_y": 1.0169659688461157,
+        "reported_value_is_acceptance_fixture": true,
+        "reason": "验收用报告值，与真实峰值差异超过 2%"
+      }
+    },
+    {
+      "case_id": "empty-range-01",
+      "name": "空区间案例",
+      "source_file": "source/waveform_495.csv",
+      "x_column": "dt",
+      "y_column": "counts",
+      "x_min": 300,
+      "x_max": 310,
+      "expected": {
+        "status": "not_evaluable",
+        "reason": "筛选区间内没有数据点"
+      }
+    },
+    {
+      "case_id": "missing-column-01",
+      "name": "缺列案例",
+      "source_file": "derived/waveform_495_missing_counts.csv",
+      "x_column": "dt",
+      "y_column": "counts",
+      "x_min": 0,
+      "x_max": 10,
+      "expected": {
+        "status": "not_evaluable",
+        "reason": "缺少目标列 counts"
+      }
+    }
+  ]
+}

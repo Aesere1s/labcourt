@@ -1,0 +1,46 @@
+{
+  "rule_id": "xenon-waveform-495-peak-v1",
+  "target": "waveform_495.csv 中 dt=0–10 ns 区间内的 counts 峰值",
+  "formula": "peak = max(counts)",
+  "variables": [
+    {
+      "symbol": "dt",
+      "meaning": "相对 UV 脉冲的时间",
+      "unit": "ns",
+      "source_column": "dt"
+    },
+    {
+      "symbol": "counts",
+      "meaning": "归一化计数",
+      "unit": "counts per ns per 100 UV events",
+      "source_column": "counts"
+    }
+  ],
+  "conditions": [
+    "只使用用户确认的 dt 区间",
+    "0 <= dt <= 10",
+    "counts 必须为有限数值",
+    "保留原始 CSV 行号"
+  ],
+  "tolerance": {
+    "type": "relative",
+    "value": 0.02,
+    "note": "演示阈值，不作为通用科研标准"
+  },
+  "paper_source": {
+    "title": "First time-resolved measurement of infrared scintillation light in gaseous xenon",
+    "doi": "10.1140/epjc/s10052-023-11618-4",
+    "dataset": "Zenodo 7936373",
+    "file": "waveform_495.csv"
+  },
+  "source_mapping": {
+    "row_range_csv_inclusive": [11, 21],
+    "point_count": 11
+  },
+  "gold_standard": {
+    "peak_dt": 4,
+    "peak_counts": 1.0169659688461157,
+    "peak_csv_row": 15
+  },
+  "user_confirmed": false
+}
