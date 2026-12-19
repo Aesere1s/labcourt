@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paperprobe-labtrace.local/contracts/rule.schema.json",
+  "title": "PaperProbe-LabTrace verification rule",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "rule_id",
+    "task_id",
+    "target",
+    "operation",
+    "formula",
+    "formula_text",
+    "variables",
+    "conditions",
+    "tolerance",
+    "paper_source",
+    "status",
+    "user_confirmed",
+    "confirmed_by",
+    "confirmed_at",
+    "version",
+    "revision_history"
+  ],
+  "properties": {
+    "rule_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "task_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "target": {"type": "string", "minLength": 1},
+    "operation": {"const": "peak"},
+    "formula": {"type": "string", "minLength": 1},
+    "formula_text": {"type": "string", "minLength": 1},
+    "variables": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "common.schema.json#/$defs/variable"}
+    },
+    "conditions": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "tolerance": {"$ref": "common.schema.json#/$defs/tolerance"},
+    "paper_source": {"$ref": "common.schema.json#/$defs/paperSource"},
+    "status": {"$ref": "common.schema.json#/$defs/ruleStatus"},
+    "user_confirmed": {"type": "boolean"},
+    "confirmed_by": {"type": ["string", "null"]},
+    "confirmed_at": {"type": ["string", "null"], "format": "date-time"},
+    "version": {"type": "integer", "minimum": 1},
+    "revision_history": {
+      "type": "array",
+      "items": {"$ref": "common.schema.json#/$defs/revisionEvent"}
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "confirmed"}}},
+      "then": {
+        "properties": {"user_confirmed": {"const": true}},
+        "required": ["confirmed_by", "confirmed_at"]
+      }
+    },
+    {
+      "if": {"properties": {"user_confirmed": {"const": true}}},
+      "then": {"properties": {"status": {"const": "confirmed"}}}
+    }
+  ]
+}

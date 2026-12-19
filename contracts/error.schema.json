@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paperprobe-labtrace.local/contracts/error.schema.json",
+  "title": "PaperProbe-LabTrace error response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["error"],
+  "properties": {
+    "error": {"$ref": "#/$defs/errorItem"}
+  },
+  "$defs": {
+    "errorItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "details", "blocking", "retryable", "task_id", "rule_id", "dataset_id", "fields"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "invalid_request",
+            "resource_not_found",
+            "task_state_conflict",
+            "rule_not_found",
+            "rule_not_confirmed",
+            "rule_needs_context",
+            "invalid_rule",
+            "task_not_ready",
+            "dataset_not_found",
+            "file_not_found",
+            "unsupported_file_format",
+            "malformed_csv",
+            "missing_column",
+            "non_numeric_value",
+            "no_finite_values",
+            "empty_range",
+            "invalid_range",
+            "unit_missing",
+            "unit_mismatch",
+            "reported_value_invalid",
+            "relative_difference_undefined",
+            "unsupported_operation",
+            "calculation_failed",
+            "evidence_incomplete",
+            "result_not_available",
+            "export_not_allowed",
+            "agent_write_forbidden",
+            "internal_error"
+          ]
+        },
+        "message": {"type": "string", "minLength": 1},
+        "details": {"type": "object"},
+        "blocking": {"type": "boolean"},
+        "retryable": {"type": "boolean"},
+        "task_id": {"type": ["string", "null"]},
+        "rule_id": {"type": ["string", "null"]},
+        "dataset_id": {"type": ["string", "null"]},
+        "fields": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    }
+  }
+}

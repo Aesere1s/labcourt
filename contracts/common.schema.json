@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paperprobe-labtrace.local/contracts/common.schema.json",
+  "title": "PaperProbe-LabTrace common definitions",
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[A-Fa-f0-9]{64}$"
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+    },
+    "dateTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "nonNegativeNumber": {
+      "type": "number",
+      "minimum": 0
+    },
+    "positiveInteger": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "taskStatus": {
+      "type": "string",
+      "enum": [
+        "created",
+        "needs_rule",
+        "rule_confirmed",
+        "ready_to_run",
+        "running",
+        "computed",
+        "passed",
+        "different",
+        "not_evaluable",
+        "suspended"
+      ]
+    },
+    "ruleStatus": {
+      "type": "string",
+      "enum": ["extracted", "needs_context", "confirmed", "invalid"]
+    },
+    "resultStatus": {
+      "type": "string",
+      "enum": ["computed", "passed", "different", "not_evaluable", "needs_context"]
+    },
+    "comparisonStatus": {
+      "type": "string",
+      "enum": ["uncompared", "passed", "different", "undefined"]
+    },
+    "tolerance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "value", "unit"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["relative", "absolute"]
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "paperSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document", "page", "section", "figure", "quote"],
+      "properties": {
+        "document": {"type": "string", "minLength": 1},
+        "page": {"$ref": "#/$defs/positiveInteger"},
+        "section": {"type": "string", "minLength": 1},
+        "figure": {"type": "string", "minLength": 1},
+        "quote": {"type": "string", "minLength": 1}
+      }
+    },
+    "variable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "meaning", "unit", "source_column"],
+      "properties": {
+        "symbol": {"type": "string", "minLength": 1},
+        "meaning": {"type": "string", "minLength": 1},
+        "unit": {"type": "string", "minLength": 1},
+        "source_column": {"type": "string", "minLength": 1}
+      }
+    },
+    "datasetReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataset_id", "filename", "sha256"],
+      "properties": {
+        "dataset_id": {"$ref": "#/$defs/identifier"},
+        "filename": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "revisionEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "time", "action", "reason"],
+      "properties": {
+        "actor": {"type": "string", "minLength": 1},
+        "time": {"$ref": "#/$defs/dateTime"},
+        "action": {"type": "string", "minLength": 1},
+        "before": {},
+        "after": {},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

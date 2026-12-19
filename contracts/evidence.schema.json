@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paperprobe-labtrace.local/contracts/evidence.schema.json",
+  "title": "PaperProbe-LabTrace evidence package",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "evidence_id",
+    "task_id",
+    "rule_id",
+    "dataset_id",
+    "paper",
+    "rule",
+    "data_source",
+    "values",
+    "paper_record",
+    "history",
+    "status",
+    "reason",
+    "export_allowed",
+    "export_block_reason",
+    "versions"
+  ],
+  "properties": {
+    "evidence_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "task_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "rule_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "dataset_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "paper": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "doi", "file_sha256", "source"],
+      "properties": {
+        "title": {"type": "string", "minLength": 1},
+        "doi": {"type": ["string", "null"]},
+        "file_sha256": {"$ref": "common.schema.json#/$defs/sha256"},
+        "source": {"$ref": "common.schema.json#/$defs/paperSource"}
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["formula", "variables", "conditions", "confirmed_by_user", "confirmed_by", "confirmed_at", "version"],
+      "properties": {
+        "formula": {"type": "string", "minLength": 1},
+        "variables": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/variable"}},
+        "conditions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "confirmed_by_user": {"const": true},
+        "confirmed_by": {"type": "string", "minLength": 1},
+        "confirmed_at": {"$ref": "common.schema.json#/$defs/dateTime"},
+        "version": {"type": "integer", "minimum": 1}
+      }
+    },
+    "data_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataset_id", "filename", "sha256", "rows", "row_range", "point_count"],
+      "properties": {
+        "dataset_id": {"$ref": "common.schema.json#/$defs/identifier"},
+        "filename": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "common.schema.json#/$defs/sha256"},
+        "rows": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/positiveInteger"}},
+        "row_range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "common.schema.json#/$defs/positiveInteger"}},
+        "point_count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "values": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reported", "paper_record", "recomputed", "difference", "tolerance"],
+      "properties": {
+        "reported": {"type": ["number", "null"]},
+        "paper_record": {"type": ["number", "null"]},
+        "recomputed": {"type": ["number", "null"]},
+        "difference": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["absolute", "relative_pct", "relative_difference_undefined"],
+          "properties": {
+            "absolute": {"type": ["number", "null"], "minimum": 0},
+            "relative_pct": {"type": ["number", "null"], "minimum": 0},
+            "relative_difference_undefined": {"type": "boolean"}
+          }
+        },
+        "tolerance": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/tolerance"},
+            {"type": "null"}
+          ]
+        }
+      }
+    },
+    "paper_record": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["record_id"],
+      "properties": {
+        "record_id": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1}
+      }
+    },
+    "history": {
+      "type": "array",
+      "items": {"$ref": "common.schema.json#/$defs/revisionEvent"}
+    },
+    "status": {"$ref": "common.schema.json#/$defs/resultStatus"},
+    "reason": {"type": "string", "minLength": 1},
+    "export_allowed": {"type": "boolean"},
+    "export_block_reason": {"type": ["string", "null"]},
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "contract_version", "rule_version", "calculator_version"],
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "contract_version": {"const": "paperprobe-contract-0.1"},
+        "rule_version": {"type": "string", "minLength": 1},
+        "calculator_version": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}
