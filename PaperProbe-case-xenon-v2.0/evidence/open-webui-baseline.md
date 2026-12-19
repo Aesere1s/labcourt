@@ -4,17 +4,20 @@
 
 - 本地仓库：`D:\日常文件\HackFlows\open-webui-agent`
 - 上游项目：Open WebUI（仓库 README 指向 `open-webui/open-webui`）
-- 当前 HEAD：`07b667af8bbf6d8cbd9556bb42f975ae294e5141`
-- 当前描述：`07b667af8-dirty`
-- 当前工作树已有未提交修改：`src/lib/components/chat/Chat.svelte`、`static/pyodide/pyodide-lock.json`
-- 注意：不要覆盖或清理上述现有修改；由仓库负责人确认它们属于谁及其用途。
+- 原始工作分支：`sprint-agent`，基线提交 `8940d0c8a`；原有改动 `static/pyodide/pyodide-lock.json` 曾由 dev 启动生成，现已恢复，不包含在 PaperProbe 提交中
+- PaperProbe 改造分支：`feature/paperprobe-workbench`
+- PaperProbe 提交：`8539eb23a`（工作台入口与静态文件）、`193787597`（开发服务器端口链接）
+- 已在本地开发服务器实际启动，Vite 使用 `http://127.0.0.1:8081/`（目标端口 8080 被占用）；原有聊天界面尚未完成模型回复验收
+- 不要将 PaperProbe 改动或启动时生成文件合入 `sprint-agent` / `master`，由仓库负责人确认。
 
 ## 版本冻结待办
 
-- [ ] 由团队确认作为本次基线的 commit/tag
-- [ ] 记录 Open WebUI 实际运行版本
-- [ ] 记录 Python/Node/包管理器版本及启动命令
-- [ ] 记录团队新增改动的 commit 或 diff
+- [x] 记录当前基线分支/commit：`sprint-agent` / `8940d0c8a`（由团队确认是否作为最终冻结版本）
+- [x] 记录 package.json 版本：`0.13.5`（开发分支标识，不替代正式发布 tag）
+- [x] 记录本地启动命令：`npm run dev -- --host 127.0.0.1 --port 8080`；因端口占用实际落在 `http://127.0.0.1:8081/`
+- [x] 记录本项目改动：分支 `feature/paperprobe-workbench`，提交 `8539eb23a` 和 `193787597`；独立工作台静态资产位于 `static/paperprobe/`，入口位于 `src/lib/components/layout/Sidebar.svelte`
+- [ ] 将项目内新增代码的提交 cherry-pick 到本地 Open WebUI 工作树，形成可复现的一体化本地运行基线
+- [ ] 许可证核对人结合 `LICENSE_HISTORY` 确认当前基线与新增文件适用条款
 
 当前未从仓库内容确认正式版本 tag；`07b667af8-dirty` 只表示当前 HEAD 加工作树未提交修改，不应当作正式发布版本号。
 
