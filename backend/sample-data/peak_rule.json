@@ -1,0 +1,44 @@
+{
+  "rule_id": "sample-peak-v1",
+  "task_id": "sample-task",
+  "target": "指定 dt 区间内的 counts 峰值",
+  "operation": "peak",
+  "formula": "peak = max(y)",
+  "formula_text": "Sample rule for the backend deterministic calculation path.",
+  "variables": [
+    {
+      "symbol": "x",
+      "meaning": "相对时间",
+      "unit": "ns",
+      "source_column": "dt_ns"
+    },
+    {
+      "symbol": "y",
+      "meaning": "计数值",
+      "unit": "counts",
+      "source_column": "counts"
+    }
+  ],
+  "conditions": [
+    "只使用用户确认的闭区间",
+    "目标列必须为有限数值"
+  ],
+  "tolerance": {
+    "type": "relative",
+    "value": 2.0,
+    "unit": "percent"
+  },
+  "paper_source": {
+    "document": "backend-sample-rule",
+    "page": 1,
+    "section": "Sample",
+    "figure": "Sample peak",
+    "quote": "peak = max(y) within the selected x range"
+  },
+  "status": "confirmed",
+  "user_confirmed": true,
+  "confirmed_by": "sample-user",
+  "confirmed_at": "2026-12-19T19:50:00+08:00",
+  "version": 1,
+  "revision_history": []
+}

@@ -20,11 +20,8 @@ class JsonStore:
 
     def __init__(self, data_dir: str | Path | None = None):
         self.root = Path(data_dir) if data_dir else Path(__file__).resolve().parents[2] / "data"
-        self.root.mkdir(parents=True, exist_ok=True)
         self.evidence_dir = self.root.parent / "evidence"
         self.logs_dir = self.root.parent / "logs"
-        self.evidence_dir.mkdir(parents=True, exist_ok=True)
-        self.logs_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
 
     @staticmethod
@@ -33,8 +30,10 @@ class JsonStore:
             raise ValueError("invalid resource identifier")
         return identifier
 
+    COLLECTIONS = {"papers", "tasks", "rules", "datasets", "results", "evidence", "paper_records"}
+
     def _path(self, collection: str, identifier: str) -> Path:
-        if collection not in {"papers", "tasks", "rules", "datasets", "results", "evidence"}:
+        if collection not in self.COLLECTIONS:
             raise ValueError(f"unknown collection: {collection}")
         base = self.evidence_dir if collection == "evidence" else self.root / collection
         base.mkdir(parents=True, exist_ok=True)
@@ -85,7 +84,7 @@ class JsonStore:
         return True
 
     def list(self, collection: str) -> list[dict[str, Any]]:
-        if collection not in {"papers", "tasks", "rules", "datasets", "results", "evidence"}:
+        if collection not in self.COLLECTIONS:
             raise ValueError(f"unknown collection: {collection}")
         base = self.evidence_dir if collection == "evidence" else self.root / collection
         if not base.exists():
@@ -104,6 +103,7 @@ class JsonStore:
         if Path(filename).name != filename:
             raise ValueError("filename must be a simple name")
         line = json.dumps(record, ensure_ascii=False, allow_nan=False)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
         with self._lock, (self.logs_dir / filename).open("a", encoding="utf-8") as stream:
             stream.write(line + "\n")
             stream.flush()

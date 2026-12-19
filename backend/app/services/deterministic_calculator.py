@@ -1,57 +1,31 @@
-"""Deterministic CSV peak calculation core.
+"""Deterministic tabular peak calculation core.
 
 This module intentionally has no HTTP/FastAPI dependency.  It accepts the
-frozen rule/dataset dictionaries and returns JSON-serialisable dictionaries.
+frozen rule/dataset dictionaries, reads CSV or .xlsx through ``DatasetAdapter``
+and returns JSON-serialisable dictionaries.
+
+Row-number contract (B1):
+* ``rows`` / ``peak_data_row``: 1-based data record sequence, header excluded.
+* CSV: ``csv_lines`` / ``peak_csv_line``: 1-based physical file line, header
+  included (header is line 1, first data record is line 2).
+* Excel: ``worksheet_rows`` / ``peak_worksheet_row``: 1-based worksheet row;
+  ``cell_range`` / ``peak_cell``: Excel A1-style cell references.
 """
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import math
-import os
-from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
+from .calculation_errors import CalculationFailure, error_item, error_response
+from .dataset_adapter import DatasetAdapter, TabularData
 
-CALCULATOR_VERSION = "paperprobe-calc-0.1"
-
-
-class CalculationFailure(ValueError):
-    """A contract-level validation failure represented by an error envelope."""
-
-    def __init__(self, code: str, message: str, *, details: Mapping[str, Any] | None = None,
-                 blocking: bool = True, retryable: bool = True,
-                 task_id: str | None = None, rule_id: str | None = None,
-                 dataset_id: str | None = None, fields: list[str] | None = None):
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.details = dict(details or {})
-        self.blocking = blocking
-        self.retryable = retryable
-        self.task_id = task_id
-        self.rule_id = rule_id
-        self.dataset_id = dataset_id
-        self.fields = list(fields or [])
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"error": {
-            "code": self.code,
-            "message": self.message,
-            "details": self.details,
-            "blocking": self.blocking,
-            "retryable": self.retryable,
-            "task_id": self.task_id,
-            "rule_id": self.rule_id,
-            "dataset_id": self.dataset_id,
-            "fields": self.fields,
-        }}
+CALCULATOR_VERSION = "paperprobe-calc-0.2"
 
 
-def error_response(code: str, message: str, **kwargs: Any) -> dict[str, Any]:
-    """Build an error.schema.json compatible response without raising."""
-    return CalculationFailure(code, message, **kwargs).as_dict()
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _number(value: Any, field: str, *, allow_none: bool = False) -> float | None:
@@ -82,86 +56,26 @@ def _axes(rule: Mapping[str, Any]) -> tuple[Mapping[str, Any] | None, Mapping[st
     return x_var, y_var
 
 
-def _read_csv(dataset: Mapping[str, Any]) -> tuple[list[str], list[dict[str, str]], bytes]:
-    """Read supported dataset representations and preserve original bytes."""
-    media_type = dataset.get("media_type")
-    source_kind = dataset.get("source_kind")
-    filename = str(dataset.get("filename") or "")
-    if media_type and media_type != "text/csv":
-        raise CalculationFailure("unsupported_file_format", "首版只支持 CSV 文件", details={"media_type": media_type},
-                                 dataset_id=dataset.get("dataset_id"), fields=["dataset.media_type"])
-    if source_kind and source_kind != "csv":
-        raise CalculationFailure("unsupported_file_format", "首版只支持 CSV 文件", details={"source_kind": source_kind},
-                                 dataset_id=dataset.get("dataset_id"), fields=["dataset.source_kind"])
-    if filename and not filename.lower().endswith(".csv"):
-        raise CalculationFailure("unsupported_file_format", "首版只支持 CSV 文件", details={"filename": filename},
-                                 dataset_id=dataset.get("dataset_id"), fields=["dataset.filename"])
-
-    raw: bytes
-    source = dataset.get("content_csv", dataset.get("csv_text", dataset.get("content")))
-    path_value = dataset.get("file_path", dataset.get("path"))
-    if source is None and path_value is not None:
-        path = Path(os.fspath(path_value))
-        if not path.is_file():
-            raise CalculationFailure("file_not_found", "CSV 数据文件不存在", details={"path": str(path)},
-                                     dataset_id=dataset.get("dataset_id"), fields=["dataset.file_path"])
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            raise CalculationFailure("file_not_found", f"无法读取 CSV 数据文件: {exc}",
-                                     dataset_id=dataset.get("dataset_id"), fields=["dataset.file_path"])
-        if not filename:
-            filename = path.name
-    elif source is not None:
-        raw = source if isinstance(source, bytes) else str(source).encode("utf-8-sig")
-    else:
-        raise CalculationFailure("file_not_found", "未提供 CSV 数据文件", dataset_id=dataset.get("dataset_id"),
-                                 fields=["dataset.file_path", "dataset.content_csv"])
-
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise CalculationFailure("malformed_csv", "CSV 文件不是有效的 UTF-8 文本", details={"reason": str(exc)},
-                                     dataset_id=dataset.get("dataset_id"), fields=["dataset.file_path"])
-    try:
-        reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
-        headers = list(reader.fieldnames or [])
-        if not headers or any(not h for h in headers) or len(set(headers)) != len(headers):
-            raise ValueError("missing or duplicate header")
-        rows = []
-        for row in reader:
-            if None in row:  # extra fields are malformed for deterministic use
-                raise ValueError("row has more fields than header")
-            if any(value is None for value in row.values()):
-                raise ValueError("row has fewer fields than header")
-            rows.append({str(k): str(v) for k, v in row.items()})
-    except (csv.Error, ValueError) as exc:
-        raise CalculationFailure("malformed_csv", f"CSV 结构无法解析: {exc}",
-                                 dataset_id=dataset.get("dataset_id"), fields=["dataset.content_csv"])
-    return headers, rows, raw
-
-
-def _error_item(code: str, message: str, *, details: Mapping[str, Any] | None = None,
-                blocking: bool = True, retryable: bool = True, task_id: str | None = None,
-                rule_id: str | None = None, dataset_id: str | None = None,
-                fields: list[str] | None = None) -> dict[str, Any]:
-    return CalculationFailure(code, message, details=details, blocking=blocking, retryable=retryable,
-                              task_id=task_id, rule_id=rule_id, dataset_id=dataset_id,
-                              fields=fields).as_dict()["error"]
+def _empty_quality() -> dict[str, Any]:
+    return {
+        "non_numeric_rows": [], "nan_rows": [], "inf_rows": [],
+        "non_numeric_csv_lines": [], "nan_csv_lines": [], "inf_csv_lines": [],
+        "non_numeric_worksheet_rows": [], "nan_worksheet_rows": [], "inf_worksheet_rows": [],
+        "out_of_range_invalid_values_ignored": 0,
+    }
 
 
 class DeterministicCalculator:
-    """Pure Python implementation of the initial CSV + ``peak`` operation."""
+    """Pure Python implementation of the initial ``peak`` operation."""
 
     calculator_version = CALCULATOR_VERSION
 
     def calculate(self, *, rule: Mapping[str, Any], dataset: Mapping[str, Any],
                   x_min: Any, x_max: Any, task_id: str | None = None,
                   reported_value: Any = None, paper_record_value: Any = None,
-                  result_id: str | None = None, range_unit: str | None = None) -> dict[str, Any]:
+                  result_id: str | None = None, range_unit: str | None = None,
+                  result_version: int = 1,
+                  paper_record: Mapping[str, Any] | None = None) -> dict[str, Any]:
         # Gate before touching the data file, so an unconfirmed rule cannot run.
         rule_id = rule.get("rule_id")
         dataset_id = dataset.get("dataset_id")
@@ -175,20 +89,24 @@ class DeterministicCalculator:
                                      details={"operation": rule.get("operation")}, retryable=False,
                                      **context, fields=["rule.operation"])
 
-        variables = [var for var in (rule.get("variables") or []) if isinstance(var, Mapping)]
         x_var, y_var = _axes(rule)
         x_symbol = str((x_var or {}).get("symbol") or "x")
         y_symbol = str((y_var or {}).get("symbol") or "y")
         required_fields = []
-        if not rule.get("formula"): required_fields.append("rule.formula")
-        if not x_var: required_fields.append(f"rule.variables[{x_symbol}]")
-        if not y_var: required_fields.append(f"rule.variables[{y_symbol}]")
+        if not rule.get("formula"):
+            required_fields.append("rule.formula")
+        if not x_var:
+            required_fields.append(f"rule.variables[{x_symbol}]")
+        if not y_var:
+            required_fields.append(f"rule.variables[{y_symbol}]")
         if x_var and (not x_var.get("unit") or not x_var.get("source_column")):
             required_fields.extend(["rule.variables[x].unit", "rule.variables[x].source_column"])
         if y_var and (not y_var.get("unit") or not y_var.get("source_column")):
             required_fields.extend(["rule.variables[y].unit", "rule.variables[y].source_column"])
-        if not rule.get("paper_source"): required_fields.append("rule.paper_source")
-        if not isinstance(rule.get("tolerance"), Mapping): required_fields.append("rule.tolerance")
+        if not rule.get("paper_source"):
+            required_fields.append("rule.paper_source")
+        if not isinstance(rule.get("tolerance"), Mapping):
+            required_fields.append("rule.tolerance")
         if required_fields:
             raise CalculationFailure("rule_needs_context", "规则缺少执行所需的公式、变量、单位、映射或出处",
                                      details=context, **context, fields=required_fields)
@@ -196,11 +114,13 @@ class DeterministicCalculator:
         try:
             lo, hi = _number(x_min, "x_min"), _number(x_max, "x_max")
         except ValueError:
-            raise CalculationFailure("invalid_range", "区间边界必须是有限数值", details={"x_min": x_min, "x_max": x_max},
+            raise CalculationFailure("invalid_range", "区间边界必须是有限数值",
+                                     details={"x_min": x_min, "x_max": x_max},
                                      **context, fields=["range.x_min", "range.x_max"])
         assert lo is not None and hi is not None
         if lo > hi:
-            raise CalculationFailure("invalid_range", "区间下界不能大于上界", details={"x_min": lo, "x_max": hi},
+            raise CalculationFailure("invalid_range", "区间下界不能大于上界",
+                                     details={"x_min": lo, "x_max": hi},
                                      **context, fields=["range.x_min", "range.x_max"])
         range_unit = range_unit or rule.get("range_unit") or rule.get("x_unit") or x_var.get("unit")
         if not range_unit:
@@ -210,19 +130,18 @@ class DeterministicCalculator:
                                      details={"range_unit": range_unit, "rule_unit": x_var.get("unit")},
                                      **context, fields=["range.unit", "rule.variables[x].unit"])
 
-        headers, rows, raw = _read_csv(dataset)
+        data: TabularData = DatasetAdapter().read(dataset)
+        headers, rows = data.headers, data.rows
         x_col, y_col = str(x_var.get("source_column")), str(y_var.get("source_column"))
         missing = [c for c in (x_col, y_col) if c not in headers]
         if missing:
-            error = _error_item("missing_column", f"缺少目标列 {', '.join(missing)}",
-                                details={"columns": missing}, **context,
-                                fields=[f"dataset.columns.{c}" for c in missing])
+            error = error_item("missing_column", f"缺少目标列 {', '.join(missing)}",
+                               details={"columns": missing, "headers": headers}, **context,
+                               fields=[f"dataset.columns.{c}" for c in missing])
             return self._result_failure(
-                rule, dataset, lo, hi, range_unit, task_id, result_id,
-                paper_record_value,
-                {"non_numeric_rows": [], "nan_rows": [], "inf_rows": [],
-                 "out_of_range_invalid_values_ignored": 0},
-                [error],
+                rule, dataset, data, lo, hi, range_unit, task_id, result_id,
+                paper_record_value, paper_record,
+                _empty_quality(), [error], result_version,
             )
         # Declared units, when supplied, are checked against the confirmed rule.
         declared = {str(c.get("name")): c for c in (dataset.get("columns") or []) if isinstance(c, Mapping)}
@@ -233,18 +152,17 @@ class DeterministicCalculator:
                                          details={"column": col, "data_unit": unit, "rule_unit": var.get("unit")},
                                          **context, fields=[f"dataset.columns[{col}].declared_unit"])
 
-        non_numeric_rows: list[int] = []
-        nan_rows: list[int] = []
-        inf_rows: list[int] = []
-        ignored = 0
-        selected: list[tuple[int, float, float]] = []
-        # Report physical CSV line numbers: header is line 1, first data row is line 2.
-        for row_no, row in enumerate(rows, 2):
+        csv_lines: list[int] | None = [] if data.source_kind == "csv" else None
+        worksheet_rows: list[int] | None = [] if data.source_kind == "excel" else None
+
+        quality = _empty_quality()
+        selected: list[tuple[int, int, float, float]] = []
+        for data_row, row in enumerate(rows, 1):
+            physical_row = data.physical_row(data_row)
             try:
                 x = _number(row.get(x_col), x_col)
             except ValueError:
-                # An invalid x cannot be established as in-range; record it as ignored.
-                ignored += 1
+                quality["out_of_range_invalid_values_ignored"] += 1
                 continue
             in_range = lo <= x <= hi
             try:
@@ -254,54 +172,90 @@ class DeterministicCalculator:
                 y = _number(y_raw, y_col)
             except ValueError:
                 if in_range:
-                    non_numeric_rows.append(row_no)
+                    quality["non_numeric_rows"].append(data_row)
+                    if data.source_kind == "csv":
+                        assert csv_lines is not None
+                        csv_lines.append(physical_row)
+                    else:
+                        assert worksheet_rows is not None
+                        worksheet_rows.append(physical_row)
                 else:
-                    ignored += 1
+                    quality["out_of_range_invalid_values_ignored"] += 1
                 continue
             if y is None or not math.isfinite(y):
-                # _number normally rejects these, retained for defensive clarity.
                 if in_range:
-                    (nan_rows if math.isnan(y) else inf_rows).append(row_no)
+                    if math.isnan(y):
+                        quality["nan_rows"].append(data_row)
+                    else:
+                        quality["inf_rows"].append(data_row)
                 else:
-                    ignored += 1
+                    quality["out_of_range_invalid_values_ignored"] += 1
                 continue
             if in_range:
-                selected.append((row_no, x, y))
+                selected.append((data_row, physical_row, x, y))
 
         # Distinguish NaN/Inf from generic text by inspecting selected raw values.
-        for row_no in range(2, len(rows) + 2):
-            if row_no in non_numeric_rows:
-                raw_value = rows[row_no - 2].get(y_col, "")
-                try:
-                    f = float(str(raw_value).strip())
-                    if math.isnan(f):
-                        non_numeric_rows.remove(row_no); nan_rows.append(row_no)
-                    elif math.isinf(f):
-                        non_numeric_rows.remove(row_no); inf_rows.append(row_no)
-                except (TypeError, ValueError):
-                    pass
-        quality = {"non_numeric_rows": non_numeric_rows, "nan_rows": nan_rows,
-                   "inf_rows": inf_rows, "out_of_range_invalid_values_ignored": ignored}
-        errors: list[dict[str, Any]] = []
-        if non_numeric_rows:
-            errors.append(_error_item("non_numeric_value", "选区内目标列含无法转换的值",
-                                      details={"rows": non_numeric_rows}, **context, fields=[y_col]))
-        if nan_rows:
-            errors.append(_error_item("no_finite_values", "选区内目标列含 NaN 值",
-                                      details={"rows": nan_rows}, **context, fields=[y_col]))
-        if inf_rows:
-            errors.append(_error_item("no_finite_values", "选区内目标列含 Inf 值",
-                                      details={"rows": inf_rows}, **context, fields=[y_col]))
-        if errors:
-            return self._result_failure(rule, dataset, lo, hi, range_unit, task_id, result_id,
-                                        paper_record_value, quality, errors)
-        if not selected:
-            errors.append(_error_item("empty_range", "筛选区间内没有数据点", details={"x_min": lo, "x_max": hi},
-                                      **context, fields=["range.x_min", "range.x_max"]))
-            return self._result_failure(rule, dataset, lo, hi, range_unit, task_id, result_id,
-                                        paper_record_value, quality, errors)
+        for data_row in list(quality["non_numeric_rows"]):
+            physical_row = data.physical_row(data_row)
+            raw_value = rows[data_row - 1].get(y_col, "")
+            try:
+                f = float(str(raw_value).strip())
+            except (TypeError, ValueError):
+                continue
+            if math.isnan(f):
+                quality["non_numeric_rows"].remove(data_row)
+                if data.source_kind == "csv" and csv_lines is not None and physical_row in csv_lines:
+                    csv_lines.remove(physical_row)
+                if data.source_kind == "excel" and worksheet_rows is not None and physical_row in worksheet_rows:
+                    worksheet_rows.remove(physical_row)
+                quality["nan_rows"].append(data_row)
+            elif math.isinf(f):
+                quality["non_numeric_rows"].remove(data_row)
+                if data.source_kind == "csv" and csv_lines is not None and physical_row in csv_lines:
+                    csv_lines.remove(physical_row)
+                if data.source_kind == "excel" and worksheet_rows is not None and physical_row in worksheet_rows:
+                    worksheet_rows.remove(physical_row)
+                quality["inf_rows"].append(data_row)
 
-        peak_row, peak_x, peak_y = max(selected, key=lambda item: item[2])
+        quality["non_numeric_csv_lines"] = list(csv_lines or [])
+        quality["non_numeric_worksheet_rows"] = list(worksheet_rows or [])
+        quality["nan_csv_lines"] = [data.physical_row(r) for r in quality["nan_rows"]] if data.source_kind == "csv" else []
+        quality["inf_csv_lines"] = [data.physical_row(r) for r in quality["inf_rows"]] if data.source_kind == "csv" else []
+        quality["nan_worksheet_rows"] = [data.physical_row(r) for r in quality["nan_rows"]] if data.source_kind == "excel" else []
+        quality["inf_worksheet_rows"] = [data.physical_row(r) for r in quality["inf_rows"]] if data.source_kind == "excel" else []
+
+        def location_details(row_numbers: list[int], physical_rows: list[int]) -> dict[str, Any]:
+            if data.source_kind == "excel":
+                return {"rows": row_numbers, "worksheet_rows": physical_rows}
+            return {"rows": row_numbers, "csv_lines": physical_rows}
+
+        errors: list[dict[str, Any]] = []
+        if quality["non_numeric_rows"]:
+            errors.append(error_item(
+                "non_numeric_value", "选区内目标列含无法转换的值",
+                details=location_details(quality["non_numeric_rows"], csv_lines or worksheet_rows or []),
+                **context, fields=[y_col]))
+        if quality["nan_rows"]:
+            nan_phys = [data.physical_row(r) for r in quality["nan_rows"]]
+            errors.append(error_item("no_finite_values", "选区内目标列含 NaN 值",
+                                     details=location_details(quality["nan_rows"], nan_phys),
+                                     **context, fields=[y_col]))
+        if quality["inf_rows"]:
+            inf_phys = [data.physical_row(r) for r in quality["inf_rows"]]
+            errors.append(error_item("no_finite_values", "选区内目标列含 Inf 值",
+                                     details=location_details(quality["inf_rows"], inf_phys),
+                                     **context, fields=[y_col]))
+        if errors:
+            return self._result_failure(rule, dataset, data, lo, hi, range_unit, task_id, result_id,
+                                        paper_record_value, paper_record, quality, errors, result_version)
+        if not selected:
+            errors.append(error_item("empty_range", "筛选区间内没有数据点",
+                                     details={"x_min": lo, "x_max": hi}, **context,
+                                     fields=["range.x_min", "range.x_max"]))
+            return self._result_failure(rule, dataset, data, lo, hi, range_unit, task_id, result_id,
+                                        paper_record_value, paper_record, quality, errors, result_version)
+
+        peak_data_row, peak_physical_row, peak_x, peak_y = max(selected, key=lambda item: item[3])
         reported = None
         if reported_value is not None:
             try:
@@ -311,9 +265,14 @@ class DeterministicCalculator:
                                          fields=["reported_value"])
         result_id = result_id or self._result_id(task_id, rule_id, dataset_id, lo, hi)
         rows_used = [r[0] for r in selected]
-        result = self._base_result(rule, dataset, result_id, task_id, lo, hi, range_unit,
-                                   peak_x, peak_y, reported, paper_record_value, rows_used,
-                                   quality, errors=[], peak_csv_row=peak_row)
+        physical_used = [r[1] for r in selected]
+        result = self._base_result(
+            rule, dataset, data, result_id, task_id, lo, hi, range_unit,
+            peak_x, peak_y, reported, paper_record_value, paper_record,
+            rows_used, physical_used, quality, errors=[], status="computed",
+            peak_data_row=peak_data_row, peak_physical_row=peak_physical_row,
+            result_version=result_version,
+        )
         if reported is None:
             return result
         absolute = abs(peak_y - reported)
@@ -331,9 +290,10 @@ class DeterministicCalculator:
                 result["status"] = "passed" if passed else "different"
             else:
                 result["status"] = "not_evaluable"
-                result["errors"].append(_error_item("relative_difference_undefined", "报告值为 0，无法定义相对差异",
-                                                     details={"reported_value": 0}, blocking=False, retryable=True,
-                                                     **context, fields=["reported_value", "tolerance.type"]))
+                result["errors"].append(error_item(
+                    "relative_difference_undefined", "报告值为 0，无法定义相对差异",
+                    details={"reported_value": 0}, blocking=False, retryable=True,
+                    **context, fields=["reported_value", "tolerance.type"]))
             return result
         if tolerance.get("type") == "absolute":
             passed = absolute <= float(tolerance.get("value", -1))
@@ -350,54 +310,116 @@ class DeterministicCalculator:
         digest = hashlib.sha256(f"{task_id}|{rule_id}|{dataset_id}|{lo}|{hi}".encode()).hexdigest()[:20]
         return f"result_{digest}"
 
-    def _base_result(self, rule: Mapping[str, Any], dataset: Mapping[str, Any], result_id: str,
-                     task_id: str | None, lo: float, hi: float, range_unit: str,
+    def _source_payload(self, rule: Mapping[str, Any], dataset: Mapping[str, Any], data: TabularData,
+                        rows_used: list[int], physical_used: list[int]) -> dict[str, Any]:
+        x_var, y_var = _axes(rule)
+        x_col = str(x_var.get("source_column"))
+        y_col = str(y_var.get("source_column"))
+        source: dict[str, Any] = {
+            "dataset_id": dataset.get("dataset_id"),
+            "file": str(dataset.get("filename") or data.filename),
+            "sha256": data.sha256,
+            "source_kind": data.source_kind,
+            "x_column": x_col,
+            "y_column": y_col,
+            "rows": rows_used,
+            "row_range": [min(rows_used), max(rows_used)],
+            "point_count": len(rows_used),
+            "row_number_basis": "one_based_data_row_excluding_header",
+            "csv_lines": None,
+            "csv_line_number_basis": None,
+            "worksheet": None,
+            "worksheet_rows": None,
+            "header_row": None,
+            "cell_range": None,
+        }
+        if data.source_kind == "csv":
+            source.update({
+                "csv_lines": physical_used,
+                "csv_line_number_basis": "one_based_csv_line_including_header",
+            })
+        else:
+            source.update({
+                "worksheet": data.worksheet,
+                "worksheet_rows": physical_used,
+                "header_row": data.header_row,
+                "cell_range": data.cell_range(x_col, y_col, physical_used),
+            })
+        return source
+
+    def _base_result(self, rule: Mapping[str, Any], dataset: Mapping[str, Any], data: TabularData,
+                     result_id: str, task_id: str | None, lo: float, hi: float, range_unit: str,
                      peak_x: float | None, peak_y: float | None, reported: float | None,
-                     paper_record_value: Any, rows_used: list[int], quality: Mapping[str, Any],
-                     errors: list[dict[str, Any]], status: str = "computed",
-                     peak_csv_row: int | None = None) -> dict[str, Any]:
-        filename = str(dataset.get("filename") or "data.csv")
-        sha = str(dataset.get("sha256") or hashlib.sha256(b"").hexdigest())
-        source = None
-        if rows_used:
-            source = {"dataset_id": dataset.get("dataset_id"), "file": filename, "sha256": sha,
-                      "x_column": _axes(rule)[0].get("source_column"),
-                      "y_column": _axes(rule)[1].get("source_column"), "rows": rows_used,
-                      "row_range": [min(rows_used), max(rows_used)], "point_count": len(rows_used),
-                      "row_number_basis": "one_based_csv_line_including_header"}
+                     paper_record_value: Any, paper_record: Mapping[str, Any] | None,
+                     rows_used: list[int], physical_used: list[int],
+                     quality: Mapping[str, Any], errors: list[dict[str, Any]], status: str = "computed",
+                     peak_data_row: int | None = None, peak_physical_row: int | None = None,
+                     result_version: int = 1) -> dict[str, Any]:
         x_var, y_var = _axes(rule)
         x_symbol = str((x_var or {}).get("symbol") or "x")
         y_symbol = str((y_var or {}).get("symbol") or "y")
+        source = self._source_payload(rule, dataset, data, rows_used, physical_used) if rows_used else None
         try:
-            paper_record = _number(paper_record_value, "paper_record_value", allow_none=True)
+            paper_record_value_number = _number(paper_record_value, "paper_record_value", allow_none=True)
         except ValueError:
-            paper_record = None
+            paper_record_value_number = None
         result_value = None
         if peak_x is not None:
             result_value = {"peak_x": peak_x, "peak_y": peak_y, "unit": (y_var or {}).get("unit") or "unknown"}
             if x_symbol == "dt":
                 result_value["peak_dt"] = peak_x
-            if peak_csv_row is not None:
-                result_value["peak_csv_row"] = peak_csv_row
-        return {"result_id": result_id, "task_id": task_id or str(rule.get("task_id") or "task_unknown"),
-                "rule_id": rule.get("rule_id"), "dataset_id": dataset.get("dataset_id"),
-                "status": status, "operation": "peak",
-                "range": {"column": (x_var or {}).get("source_column") or x_symbol, "x_min": lo,
-                          "x_max": hi, "unit": range_unit, "boundary": "closed"},
-                "result": result_value,
-                "reported_value": reported, "paper_record_value": paper_record,
-                "comparison_status": "uncompared", "difference": None, "source": source,
-                "calculation": {"formula": str(rule.get("formula") or f"peak = max({y_symbol})"),
-                                "steps": [f"读取 {x_symbol} 和 {y_symbol} 列",
-                                          f"筛选 {lo} <= {x_symbol} <= {hi}", f"取 {y_symbol} 最大值"]},
-                "rule_source": rule.get("paper_source"), "errors": list(errors), "value_quality": dict(quality)}
+            if peak_data_row is not None:
+                result_value["peak_data_row"] = peak_data_row
+            if data.source_kind == "csv" and peak_physical_row is not None:
+                result_value["peak_csv_line"] = peak_physical_row
+            if data.source_kind == "excel" and peak_physical_row is not None:
+                y_col = str(y_var.get("source_column"))
+                result_value["peak_worksheet_row"] = peak_physical_row
+                result_value["peak_cell"] = data.cell_ref(y_col, peak_physical_row)
+        record_payload = dict(paper_record) if isinstance(paper_record, Mapping) else None
+        return {
+            "result_id": result_id,
+            "task_id": task_id or str(rule.get("task_id") or "task_unknown"),
+            "rule_id": rule.get("rule_id"),
+            "dataset_id": dataset.get("dataset_id"),
+            "status": status,
+            "operation": "peak",
+            "range": {"column": (x_var or {}).get("source_column") or x_symbol, "x_min": lo,
+                      "x_max": hi, "unit": range_unit, "boundary": "closed"},
+            "result": result_value,
+            "reported_value": reported,
+            "paper_record_value": paper_record_value_number,
+            "paper_record": record_payload,
+            "comparison_status": "uncompared",
+            "difference": None,
+            "source": source,
+            "calculation": {
+                "formula": str(rule.get("formula") or f"peak = max({y_symbol})"),
+                "steps": [f"读取 {x_symbol} 和 {y_symbol} 列",
+                          f"筛选 {lo} <= {x_symbol} <= {hi}",
+                          f"取 {y_symbol} 最大值"],
+            },
+            "rule_source": rule.get("paper_source"),
+            "errors": list(errors),
+            "value_quality": dict(quality),
+            "version": int(result_version),
+            "created_at": _now_iso(),
+            "superseded": False,
+            "superseded_reason": None,
+            "superseded_by": None,
+        }
 
-    def _result_failure(self, rule: Mapping[str, Any], dataset: Mapping[str, Any], lo: float, hi: float,
-                        range_unit: str, task_id: str | None, result_id: str | None,
-                        paper_record_value: Any, quality: Mapping[str, Any], errors: list[dict[str, Any]]) -> dict[str, Any]:
-        result = self._base_result(rule, dataset, result_id or self._result_id(task_id, rule.get("rule_id"), dataset.get("dataset_id"), lo, hi),
-                                   task_id, lo, hi, range_unit, None, None, None, paper_record_value, [], quality, errors,
-                                   status="not_evaluable")
+    def _result_failure(self, rule: Mapping[str, Any], dataset: Mapping[str, Any], data: TabularData,
+                        lo: float, hi: float, range_unit: str, task_id: str | None,
+                        result_id: str | None, paper_record_value: Any,
+                        paper_record: Mapping[str, Any] | None,
+                        quality: Mapping[str, Any], errors: list[dict[str, Any]],
+                        result_version: int = 1) -> dict[str, Any]:
+        result = self._base_result(
+            rule, dataset, data,
+            result_id or self._result_id(task_id, rule.get("rule_id"), dataset.get("dataset_id"), lo, hi),
+            task_id, lo, hi, range_unit, None, None, None, paper_record_value, paper_record,
+            [], [], quality, errors, status="not_evaluable", result_version=result_version)
         result["calculation"]["formula"] = str(rule.get("formula") or "peak = max(y)")
         return result
 
@@ -416,3 +438,9 @@ def calculate_peak(**kwargs: Any) -> dict[str, Any]:
 
 def run_deterministic_calculation(**kwargs: Any) -> dict[str, Any]:
     return DeterministicCalculator().run(**kwargs)
+
+
+__all__ = [
+    "CALCULATOR_VERSION", "CalculationFailure", "DeterministicCalculator",
+    "calculate_peak", "run_deterministic_calculation", "error_response",
+]

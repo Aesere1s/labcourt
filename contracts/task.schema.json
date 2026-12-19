@@ -50,6 +50,12 @@
     "evidence_id": {"type": ["string", "null"]},
     "created_at": {"$ref": "common.schema.json#/$defs/dateTime"},
     "updated_at": {"$ref": "common.schema.json#/$defs/dateTime"},
-    "contract_version": {"const": "paperprobe-contract-0.1"}
+    "contract_version": {"const": "paperprobe-contract-0.1"},
+    "current_result_id": {"$ref": "common.schema.json#/$defs/identifier"},
+    "result_version": {"type": "integer", "minimum": 0},
+    "history": {
+      "type": "array",
+      "items": {"$ref": "common.schema.json#/$defs/revisionEvent"}
+    }
   }
 }

@@ -1,0 +1,28 @@
+{
+  "record_id": "paper_record_backend_sample_001",
+  "source": "backend-paper-record-sample",
+  "image_filename": "backend_sample_page_01.png",
+  "image_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "actor": "sample-importer",
+  "reason": "B 模块后端开发样例纸面记录；不代表真实 OCR 或 LabCourt 纸面模块输出",
+  "fields": [
+    {
+      "field_id": "reported_peak",
+      "label": "reported peak (counts)",
+      "raw_value": "4.80",
+      "unit": "counts",
+      "confidence": 0.92,
+      "bbox": [120, 240, 420, 280],
+      "source": "ocr-candidate-sample"
+    },
+    {
+      "field_id": "reported_x_position",
+      "label": "peak position (ns)",
+      "raw_value": "16",
+      "unit": "ns",
+      "confidence": 0.88,
+      "bbox": [120, 300, 360, 330],
+      "source": "ocr-candidate-sample"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Runtime-generated state (not part of the repository)
+backend/data/
+backend/evidence/
+backend/logs/
+*.tmp

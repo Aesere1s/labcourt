@@ -5,7 +5,10 @@ import json
 import unittest
 from pathlib import Path
 
+from app.models import Evidence, Result
 from app.services.deterministic_calculator import CalculationFailure, DeterministicCalculator
+from app.services.run_export import build_evidence, report_markdown
+from app.tools.verification_tools import get_verification_result
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,9 +62,13 @@ class XenonAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["status"], "passed")
         self.assertEqual(result["result"]["peak_dt"], 4)
         self.assertEqual(result["result"]["peak_y"], 1.0169659688461157)
-        self.assertEqual(result["source"]["row_range"], [11, 21])
-        self.assertEqual(result["result"]["peak_csv_row"], 15)
-        self.assertEqual(result["source"]["row_number_basis"], "one_based_csv_line_including_header")
+        self.assertEqual(result["source"]["rows"], list(range(10, 21)))
+        self.assertEqual(result["source"]["row_range"], [10, 20])
+        self.assertEqual(result["source"]["csv_lines"], list(range(11, 22)))
+        self.assertEqual(result["result"]["peak_data_row"], 14)
+        self.assertEqual(result["result"]["peak_csv_line"], 15)
+        self.assertEqual(result["source"]["row_number_basis"], "one_based_data_row_excluding_header")
+        self.assertEqual(result["source"]["csv_line_number_basis"], "one_based_csv_line_including_header")
         self.assertEqual(result["source"]["point_count"], 11)
         self.assertEqual(result["calculation"]["formula"], "peak = max(counts)")
 

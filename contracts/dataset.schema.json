@@ -17,7 +17,13 @@
     "dataset_id": {"$ref": "common.schema.json#/$defs/identifier"},
     "filename": {"type": "string", "minLength": 1},
     "sha256": {"$ref": "common.schema.json#/$defs/sha256"},
-    "media_type": {"const": "text/csv"},
+    "media_type": {
+      "type": "string",
+      "enum": [
+        "text/csv",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      ]
+    },
     "columns": {
       "type": "array",
       "minItems": 1,
@@ -33,6 +39,28 @@
       }
     },
     "row_count": {"type": "integer", "minimum": 0},
-    "source_kind": {"const": "csv"}
-  }
+    "source_kind": {"type": "string", "enum": ["csv", "excel"]},
+    "sheet_name": {"type": ["string", "null"], "minLength": 1},
+    "header_row": {"type": ["integer", "null"], "minimum": 1}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"source_kind": {"const": "csv"}}, "required": ["source_kind"]},
+      "then": {
+        "properties": {
+          "media_type": {"const": "text/csv"},
+          "sheet_name": {"type": "null"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"source_kind": {"const": "excel"}}, "required": ["source_kind"]},
+      "then": {
+        "properties": {
+          "media_type": {"const": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+        },
+        "required": ["sheet_name", "header_row"]
+      }
+    }
+  ]
 }

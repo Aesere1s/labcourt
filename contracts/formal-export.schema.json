@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paperprobe-labtrace.local/contracts/formal-export.schema.json",
+  "title": "PaperProbe-LabTrace formal result export",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "export_type",
+    "schema_version",
+    "exported_at",
+    "task",
+    "rule",
+    "dataset",
+    "result",
+    "evidence",
+    "source",
+    "versions"
+  ],
+  "properties": {
+    "export_type": {"const": "formal_result"},
+    "schema_version": {"const": "paperprobe-formal-export-0.1"},
+    "exported_at": {"$ref": "common.schema.json#/$defs/dateTime"},
+    "task": {"$ref": "task.schema.json"},
+    "rule": {"$ref": "rule.schema.json"},
+    "dataset": {"$ref": "dataset.schema.json"},
+    "result": {"$ref": "result.schema.json"},
+    "evidence": {"$ref": "evidence.schema.json"},
+    "source": {
+      "type": ["object", "null"]
+    },
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_version",
+        "rule_version",
+        "result_version",
+        "calculator_version",
+        "evidence_schema_version"
+      ],
+      "properties": {
+        "contract_version": {"const": "paperprobe-contract-0.1"},
+        "rule_version": {"type": "string", "minLength": 1},
+        "result_version": {"type": "integer", "minimum": 1},
+        "calculator_version": {"type": "string", "minLength": 1},
+        "evidence_schema_version": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}
